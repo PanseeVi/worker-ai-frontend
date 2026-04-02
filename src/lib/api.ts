@@ -1,6 +1,7 @@
 // API client for Worker System backend
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+// ============ Types ============
 export interface WorkerConfig {
   name: string;
   description?: string;
@@ -11,10 +12,16 @@ export interface WorkerInput {
   [key: string]: string | number | boolean;
 }
 
+export interface WorkerLog {
+  step: string;
+  message: string;
+  success: boolean;
+}
+
 export interface WorkerResult {
   success: boolean;
   result: Record<string, any>;
-  logs: any[];
+  logs: WorkerLog[];
   errors: string[];
 }
 
@@ -25,72 +32,95 @@ export interface ConfigInfo {
   step_names: string[];
 }
 
-// Run worker with inline config
-export async function runWorker(
-  config: WorkerConfig,
-  input: WorkerInput
-): Promise<WorkerResult> {
-  const response = await fetch(`${API_BASE_URL}/run-worker`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ worker: config, input }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.statusText}`);
-  }
-
-  return response.json();
-}
-
-// Run worker using config file
-export async function runConfigWorker(
-  configName: string,
-  input: WorkerInput
-): Promise<WorkerResult> {
-  const response = await fetch(`${API_BASE_URL}/run-config/${configName}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.statusText}`);
-  }
-
-  return response.json();
-}
-
-// List available configs
-export async function listConfigs(): Promise<{
+export interface ListConfigsResponse {
   total: number;
   configs: ConfigInfo[];
-}> {
-  const response = await fetch(`${API_BASE_URL}/configs`);
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.statusText}`);
-  }
-
-  return response.json();
 }
 
-// Get specific config
+// ============ Error Handling ============
+class APIError extends Error {
+  constructor(
+    public status: number,
+    public message: string,
+  ) {
+    super(message);
+    this.name = "APIError";
+  }
+}
+
+// ============ Request Wrapper ============
+async function request<T>(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const url = `${API_BASE_URL}${endpoint}`;
+
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+      ...options,
+    });
+
+    if (!response.ok) {
+      throw new APIError(
+        response.status,
+        `API Error: ${response.status} ${response.statusText}`,
+      );
+    }
+
+    const data = await response.json();
+    return data as T;
+  } catch (error) {
+    if (error instanceof APIError) {
+      throw error;
+    }
+
+    if (error instanceof Error) {
+      throw new APIError(0, `Network error: ${error.message}`);
+    }
+
+    throw new APIError(0, "Unknown error occurred");
+  }
+}
+
+// ============ Config API ============
+export async function listConfigs(): Promise<ListConfigsResponse> {
+  return request<ListConfigsResponse>("/configs");
+}
+
 export async function getConfig(name: string): Promise<WorkerConfig> {
-  const response = await fetch(`${API_BASE_URL}/configs/${name}`);
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.statusText}`);
-  }
-
-  return response.json();
+  return request<WorkerConfig>(`/configs/${name}`);
 }
 
-// Health check
+// ============ Worker API ============
+export async function runWorker(
+  config: WorkerConfig,
+  input: WorkerInput,
+): Promise<WorkerResult> {
+  return request<WorkerResult>("/run-worker", {
+    method: "POST",
+    body: JSON.stringify({ worker: config, input }),
+  });
+}
+
+export async function runConfigWorker(
+  configName: string,
+  input: WorkerInput,
+): Promise<WorkerResult> {
+  return request<WorkerResult>(`/run-config/${configName}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+// ============ Health Check ============
 export async function healthCheck(): Promise<boolean> {
   try {
-    const response = await fetch(`${API_BASE_URL}/health`);
-    return response.ok;
+    await request("/health");
+    return true;
   } catch {
     return false;
   }
